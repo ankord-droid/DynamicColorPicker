@@ -749,6 +749,12 @@ class LumaComp(Comp):
         p.drawRoundedRect(self._card(), 12, 12)
         area = self._area()
         p.drawImage(area, self._image())
+        if self.view == "full" and self.locked:
+            y = area.top()+(1-self.L/100)*area.height()
+            p.setPen(QPen(QColor(0, 0, 0, 150), 3))
+            p.drawLine(QPointF(area.left(), y), QPointF(area.right(), y))
+            p.setPen(QPen(QColor("#F4F6FB"), 1, Qt.DashLine))
+            p.drawLine(QPointF(area.left(), y), QPointF(area.right(), y))
         m = self._marker(area)
         if m is not None:
             p.setBrush(Qt.NoBrush)
@@ -778,6 +784,7 @@ class LumaComp(Comp):
                        "Текущий цвет вне среза")
         if self._drag and self._before:
             draw_compare(p, self._mpos, self.state.color(), self._before, self.rect())
+        p.end()
 
     def _select(self, L, C, H, relative=False, commit=True):
         from dcp_palette_math import luma_color, chroma_limit
@@ -2588,13 +2595,16 @@ class Preview(QWidget):
         self.rebuild()
 
     def rebuild(self):
-        for r in self.rows:
-            r.deleteLater()
+        old_rows = self.rows
         self.rows = []
         while self.lay.count():
             it = self.lay.takeAt(0)
-            if it.widget():
-                it.widget().deleteLater()
+            widget = it.widget()
+            if widget is not None:
+                widget.hide()
+                widget.deleteLater()
+        # Keep the Python wrappers alive until after they are detached.
+        del old_rows
         bw = self.panel.body_width()
         for i, it in enumerate(self.items):
             c = make_comp(self.panel, it)

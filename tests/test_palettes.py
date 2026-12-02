@@ -11,7 +11,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
-from PySide6.QtCore import QPointF
+from PySide6.QtCore import QPointF, QCoreApplication, QEvent, Qt
 from PySide6.QtWidgets import QApplication
 from PySide6.QtGui import QImage
 import dcp_app as ui
@@ -106,6 +106,23 @@ class WidgetTests(unittest.TestCase):
         self.panel = SimpleNamespace(state=self.state, body_width=lambda: 260)
         core.LUMA_METRIC["value"] = "rec601"
 
+    def tearDown(self):
+        for widget in QApplication.topLevelWidgets():
+            widget.close()
+            widget.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        APP.processEvents()
+
+    def _render(self, w):
+        # Explicit paint device works in offscreen Qt, unlike grabbing a hidden top-level window.
+        w.show()
+        APP.processEvents()
+        im = QImage(w.size(), QImage.Format_ARGB32_Premultiplied)
+        im.fill(Qt.transparent)
+        w.render(im)
+        self.assertFalse(im.isNull())
+        return im
+
     def test_luma_projection_marker_lock_and_full(self):
         w = ui.LumaComp(self.panel, {})
         w.resize(260,w.heightFor(260))
@@ -127,7 +144,8 @@ class WidgetTests(unittest.TestCase):
         self.assertEqual(w.fraction,0)
         self.assertLess(float(np.ptp(self.state.color())),1e-6)
         self.assertFalse(w._image().isNull())
-        self.assertFalse(w.grab().isNull())
+        im = self._render(w)
+        self.assertGreater(im.pixelColor(w._area().center().toPoint()).alpha(), 0)
         clone = ui.LumaComp(self.panel,json.loads(json.dumps(w.opts)))
         self.assertTrue(clone.locked)
         self.assertEqual(clone.L,50)
@@ -151,7 +169,8 @@ class WidgetTests(unittest.TestCase):
         self.assertIsInstance(w,LightingOrbComp)
         w.resize(260,w.heightFor(260))
         self.assertFalse(w._texture().isNull())
-        self.assertFalse(w.grab().isNull())
+        im = self._render(w)
+        self.assertGreater(im.pixelColor(w._sphere().center().toPoint()).alpha(), 0)
         base = w.opts["base"]
         w._preset(PRESETS["Закат"])
         self.assertEqual(w.opts["base"],base)
@@ -177,6 +196,8 @@ class WidgetTests(unittest.TestCase):
         preview.items[0]["opts"]["locked"] = True
         preview.items[1]["opts"]["contrast"] = 1.4
         preview.rebuild()
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        APP.processEvents()
         self.assertTrue(preview.items[0]["opts"]["locked"])
         self.assertEqual(preview.items[1]["opts"]["contrast"],1.4)
 

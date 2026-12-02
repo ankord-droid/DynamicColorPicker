@@ -107,7 +107,8 @@ class LightingOrbComp(ui.Comp):
 
     def _texture(self):
         o = self.opts
-        n = max(181, min(321, int(self._sphere().width())))
+        # Picking uses the cached full texture; lighting drags use a smaller preview.
+        n = 129 if self._drag not in (None, "pick") else max(181, min(321, int(self._sphere().width())))
         key = (n, o["base"], o["light"], o["shadow"], o["reflection"],
                tuple(o["direction"]), o["contrast"], o["saturation"],
                o["ambient"], o["mode"])
@@ -175,9 +176,11 @@ class LightingOrbComp(ui.Comp):
             ui.draw_bar(p, bar, stops, val)
         if self._drag == "pick" and self._before is not None:
             ui.draw_compare(p, self._pos, self.state.color(), self._before, self.rect())
+        p.end()
 
     def _pick_color(self, key):
-        c = QColorDialog.getColor(QColor(self.opts[key]), self, "Цвет: " + key)
+        label = dict(ANCHORS + (("reflection", "Рефлекс"),)).get(key, key)
+        c = QColorDialog.getColor(QColor(self.opts[key]), self, label)
         if c.isValid():
             self.opts[key] = c.name().upper()
             self.update()

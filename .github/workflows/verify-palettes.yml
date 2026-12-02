@@ -22,7 +22,7 @@ jobs:
         run: python -m pip install PySide6 numpy opencv-python-headless pynput pywin32
       - name: Compile
         run: python -m compileall -q .
-      - name: Math and editor transport tests
+      - name: Color mathematics
         run: python -X faulthandler -m unittest discover -s tests -p test_palettes.py -v -k MathTests
       - name: Qt widget tests
         if: ${{ always() }}
