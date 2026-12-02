@@ -144,6 +144,10 @@ class CompanionWorker(QThread):
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._quiet_until = 0.0
+        self._color_revision = 0
+        self._await_color = None
+        self._blocked_snapshot = None
+        self._retry_at = 0.0
 
     # --- API из GUI-потока
     def request(self, cmd, detail="", tag=None):
@@ -162,9 +166,13 @@ class CompanionWorker(QThread):
     def set_color(self, rgb, index, transparent=False):
         h, s, v = colorsys.rgb_to_hsv(*rgb)
         with self._lock:
+            self._color_revision += 1
             self._pending = {"ColorSpaceKind": "HSV", "IsColorTransparent": bool(transparent),
                              "HSVColorH": int(round(h * MAX_U32)), "HSVColorS": int(round(s * MAX_U32)),
                              "HSVColorV": int(round(v * MAX_U32)), "ColorIndex": int(index)}
+            self._await_color = None
+            self._blocked_snapshot = None
+            return self._color_revision
 
     def stop(self):
         self._stop.set()
@@ -207,16 +215,72 @@ class CompanionWorker(QThread):
                 self.toolReceived.emit(dict(t))
         if not isinstance(d, dict) or "HSVColorMainH" not in d or time.monotonic() < self._quiet_until:
             return
-        with self._lock:
-            if self._pending is not None:
-                return  # do not overwrite a newer local color with a stale poll
         f = lambda k: d.get(k, 0) / MAX_U32
-        self.colorReceived.emit({
+        snapshot = {
             "main": (f("HSVColorMainH"), f("HSVColorMainS"), f("HSVColorMainV")),
             "sub": (f("HSVColorSubH"), f("HSVColorSubS"), f("HSVColorSubV")),
-            "index": min(1, int(d.get("CurrentColorIndex", 0))),
+            "index": min(1, max(0, int(d.get("CurrentColorIndex", 0)))),
             "transparent": bool(d.get("IsCurrentColorTransparent", False)),
-        })
+        }
+        warning = False
+        with self._lock:
+            if self._pending is not None:
+                return
+            signature = (snapshot["main"], snapshot["sub"], snapshot["index"], snapshot["transparent"])
+            if self._blocked_snapshot is not None:
+                if signature == self._blocked_snapshot:
+                    return
+                self._blocked_snapshot = None
+            if self._await_color is not None:
+                target, revision, deadline = self._await_color
+                if revision != self._color_revision:
+                    return
+                actual = snapshot["sub" if target["ColorIndex"] else "main"]
+                wanted = tuple(target["HSVColor"+k]/MAX_U32 for k in "HSV")
+                # RGB comparison handles undefined hue in gray/black and editor quantization.
+                delta = max(abs(a-b) for a,b in zip(colorsys.hsv_to_rgb(*actual),
+                                                     colorsys.hsv_to_rgb(*wanted)))
+                match = (snapshot["index"] == target["ColorIndex"] and
+                         snapshot["transparent"] == target["IsColorTransparent"] and
+                         (target["IsColorTransparent"] or delta <= 1.5/255))
+                if not match:
+                    now = time.monotonic()
+                    if now < deadline:
+                        if now >= self._retry_at:
+                            self._pending = dict(target)
+                            self._retry_at = now + .45
+                        return
+                    # Do not roll back to the same rejected snapshot after a timeout.
+                    # A different external color, or a new local edit, restores normal sync.
+                    self._await_color = None
+                    self._blocked_snapshot = signature
+                    warning = True
+                else:
+                    self._await_color = None
+            snapshot["revision"] = self._color_revision
+        if warning:
+            self.status.emit("CSP не подтвердил цвет; локальный цвет сохранён", True)
+            return
+        self.colorReceived.emit(snapshot)
+
+    def _take_color(self):
+        with self._lock:
+            pending, self._pending = self._pending, None
+            if pending is None:
+                return None
+            if self._await_color is None:
+                now = time.monotonic()
+                self._await_color = (dict(pending), self._color_revision, now+2.5)
+                self._retry_at = now+.45
+            return pending
+
+    def _send_pending_color(self):
+        pending = self._take_color()
+        if pending is None:
+            return
+        self._quiet_until = time.monotonic()+.12
+        self._send("SetCurrentColor", json.dumps(pending))
+        self._quiet_until = time.monotonic()+.12
 
     def _connect(self):
         err = None
@@ -257,16 +321,13 @@ class CompanionWorker(QThread):
             while not self._stop.is_set():
                 now = time.monotonic()
                 with self._lock:
-                    pending, self._pending = self._pending, None
                     size, self._pending_size = self._pending_size, None
                     alpha, self._pending_alpha = self._pending_alpha, None
                     reqs, self._requests = self._requests, []
-                if pending:
-                    # Start the quiet window immediately before sending, not before a long Quick Access queue.
-                    self._quiet_until = time.monotonic() + 0.35
-                    self._send("SetCurrentColor", json.dumps(pending))
-                    self._quiet_until = time.monotonic() + 0.35
+                self._send_pending_color()
                 for cmd, det, tag in reqs:
+                    # Icon/Quick Access requests cannot starve the newest brush color.
+                    self._send_pending_color()
                     try:
                         r = self._send(cmd, det, timeout=6)
                         if tag:

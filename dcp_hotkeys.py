@@ -148,6 +148,7 @@ class HotkeyManager(QObject):
         self._kb = self._ms = None
         self._down.clear()
         self._active.clear()
+        self._suppressed.clear()
 
     def record(self):
         """Следующая нажатая комбинация придёт сигналом recorded (Esc — отмена)."""

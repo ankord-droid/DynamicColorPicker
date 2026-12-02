@@ -5,7 +5,7 @@ from PySide6.QtCore import Qt, Signal, QObject, QTimer
 from PySide6.QtGui import QColor, QImage, QGuiApplication
 import csp_companion as cspc
 
-APP_VERSION = "2.7.1"
+APP_VERSION = "2.7.2"
 GITHUB_REPO = "ankord-droid/DynamicColorPicker"
 
 DEFAULT_DIR = os.path.join(os.path.expanduser("~"), ".dynamic_color_picker")
@@ -521,6 +521,7 @@ class CSPLink(QObject):
         super().__init__()
         self.state, self.worker, self.connected = state, None, False
         self.text = "Не подключено"
+        self._color_revision = 0
         self.scan_timer = QTimer(interval=1000)
         self.scan_timer.timeout.connect(self._scan_tick)
         self._scan_left = 0
@@ -573,6 +574,7 @@ class CSPLink(QObject):
         w.replied.connect(self._on_reply)
         w.authenticated.connect(lambda sess: cspc.save_session(APP_DIR, sess))
         self.worker = w
+        self._color_revision = 0
         w.start()
 
     def disconnect(self):
@@ -686,6 +688,12 @@ class CSPLink(QObject):
 
     # --- цвет
     def _on_csp_color(self, d):
+        # A queued Qt signal can arrive after a newer local edit was made.
+        sender = self.sender()
+        if sender is not None and sender is not self.worker:
+            return
+        if d.get("revision", self._color_revision) < self._color_revision:
+            return
         fg = tuple(float(x) for x in hsv2rgb(*d["main"]))
         bg = tuple(float(x) for x in hsv2rgb(*d["sub"]))
         self.state.set_external(fg, bg, "bg" if d["index"] else "fg", d["transparent"], self.SRC)
@@ -697,6 +705,8 @@ class CSPLink(QObject):
     def push(self):
         if self.worker and self.connected:
             s = self.state
-            self.worker.set_color(s.color(), 1 if s.active == "bg" else 0, s.transparent)
+            revision = self.worker.set_color(s.color(), 1 if s.active == "bg" else 0, s.transparent)
+            if isinstance(revision, int):
+                self._color_revision = revision
 
 

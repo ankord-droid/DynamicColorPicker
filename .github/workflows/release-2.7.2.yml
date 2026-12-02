@@ -1,0 +1,72 @@
+name: Release Dynamic v2.7.2
+
+on:
+  push:
+    branches: [feature/luma-lighting-orb]
+    paths:
+      - '.github/workflows/release-2.7.2.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: dynamic-release-2.7.2
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Ensure Inno Setup
+        shell: pwsh
+        run: |
+          $iscc = Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed' }
+          }
+      - name: Test and build both Windows executables
+        shell: pwsh
+        run: |
+          & .\release.ps1
+          if (-not $?) { throw 'Build failed' }
+          foreach ($file in @('dist/DynamicColorPicker-v2.7.2.exe','dist/DynamicColorPicker-Setup-v2.7.2.exe','dist/SHA256SUMS-v2.7.2.txt')) {
+            if (-not (Test-Path $file)) { throw "Missing $file" }
+          }
+      - name: Save tested release files
+        uses: actions/upload-artifact@v4
+        with:
+          name: DynamicColorPicker-v2.7.2
+          path: |
+            dist/DynamicColorPicker-v2.7.2.exe
+            dist/DynamicColorPicker-Setup-v2.7.2.exe
+            dist/SHA256SUMS-v2.7.2.txt
+          if-no-files-found: error
+      - name: Publish only a complete release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = 'v2.7.2'
+          $repo = $env:GITHUB_REPOSITORY
+          $files = @('dist/DynamicColorPicker-v2.7.2.exe','dist/DynamicColorPicker-Setup-v2.7.2.exe','dist/SHA256SUMS-v2.7.2.txt')
+          gh release view $tag --repo $repo *> $null
+          if ($LASTEXITCODE -eq 0) { throw 'Release already exists; refusing to overwrite it' }
+          gh release create $tag @files --repo $repo --target $env:GITHUB_SHA --draft --title "Dynamic Color Picker $tag" --notes-file RELEASE_NOTES.md
+          if ($LASTEXITCODE -ne 0) { throw 'Draft creation or upload failed' }
+          $json = gh release view $tag --repo $repo --json assets,isDraft
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot verify draft' }
+          $release = $json | ConvertFrom-Json
+          if (-not $release.isDraft) { throw 'Expected a draft release' }
+          foreach ($file in $files) {
+            $name = Split-Path $file -Leaf
+            $size = (Get-Item $file).Length
+            $asset = @($release.assets | Where-Object { $_.name -eq $name })
+            if ($asset.Count -ne 1 -or $asset[0].size -ne $size) { throw "Asset verification failed: $name" }
+          }
+          gh release edit $tag --repo $repo --draft=false --latest
+          if ($LASTEXITCODE -ne 0) { throw 'Publishing failed' }

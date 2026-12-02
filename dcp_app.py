@@ -23,6 +23,7 @@ import csp_companion as cspc
 from dcp_formats import import_palettes, export_palette, IMPORT_FILTER, EXPORT_FILTER
 from dcp_hotkeys import HotkeyManager, ACTIONS, DEFAULT_BINDINGS, combo_name, MAX_PANELS
 from dcp_tabs import tab_window, remap_profiles, next_name
+from PySide6.QtCore import QEvent
 
 # ============================================================== theme
 from string import Template
@@ -569,9 +570,15 @@ class WheelComp(Comp):
         self._apply(e.position(), False)
 
     def mouseMoveEvent(self, e):
-        self._apply(e.position(), False)
+        if e.buttons() & Qt.LeftButton:
+            self._apply(e.position(), False)
+        elif self._drag:
+            self._drag = None
+            self.update()
 
     def mouseReleaseEvent(self, e):
+        if e.button() != Qt.LeftButton:
+            return
         self._apply(e.position(), True)
         self._drag = None
         self.update()
@@ -1249,6 +1256,10 @@ class FloatingPanel(QWidget):
         self._drag_off = None
         self._call_t = 0.0
         self._call_nav = False
+        self._call_down = False
+        self._profile_pending = None
+        self._profile_timer = QTimer(self, singleShot=True, interval=200)
+        self._profile_timer.timeout.connect(self._apply_profile)
 
         self.logo = QLabel("dyna\nmic", self)
         f = self.logo.font()
@@ -1357,6 +1368,7 @@ class FloatingPanel(QWidget):
         json.dump(c, open(CONFIG_PATH, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
 
     def _configure_keys(self):
+        self._call_down = False
         b = self.cfg.get("bindings")
         if b is None:
             b = dict(DEFAULT_BINDINGS)
@@ -1495,17 +1507,39 @@ class FloatingPanel(QWidget):
                     elif key == "down":
                         self.switch(min(len(self.layouts)-1,self.cur+1))
                 return
-        if e.button() == Qt.LeftButton:
+        # Palette clicks ignored by a child widget must not turn into window drags.
+        self._drag_off = None
+        cr = self.card_rect()
+        header = QRectF(cr.left(), cr.top(), cr.width(), HEADER)
+        if e.button() == Qt.LeftButton and header.contains(pos):
             self._drag_off = e.globalPosition().toPoint() - self.pos()
+            e.accept()
 
     def mouseMoveEvent(self, e):
         if self._drag_off is not None:
+            if not (e.buttons() & Qt.LeftButton):
+                self._finish_drag()
+                return
             self.move(e.globalPosition().toPoint() - self._drag_off)
+            e.accept()
 
-    def mouseReleaseEvent(self, e):
+    def _finish_drag(self):
         if self._drag_off is not None and not self.popped:
             self.pinned_pos = self.pos()
         self._drag_off = None
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            self._finish_drag()
+
+    def hideEvent(self, e):
+        self._finish_drag()
+        super().hideEvent(e)
+
+    def event(self, e):
+        if e.type() in (QEvent.UngrabMouse, QEvent.WindowDeactivate) and getattr(self, "_drag_off", None) is not None:
+            self._finish_drag()
+        return super().event(e)
 
     def wheelEvent(self, e):
         # прокрутка вкладок колёсиком над боковыми вкладками
@@ -1769,9 +1803,27 @@ class FloatingPanel(QWidget):
         self.cfg["canvas_colors"] = cols
         self.canvasUpdated.emit(cols)
 
+    def _interacting(self):
+        return bool(QApplication.mouseButtons() or QApplication.activePopupWidget() or
+                    QApplication.activeModalWidget() or self._drag_off is not None)
+
     def _on_app(self, exe):
-        prof = self.cfg.get("profiles", {})
-        idx = prof.get(exe)
+        self._profile_pending = exe
+        self._apply_profile()
+
+    def _apply_profile(self):
+        exe = self._profile_pending
+        if exe is None:
+            return
+        if self._interacting():
+            self._profile_timer.start()
+            return
+        self._profile_pending = None
+        if sys.platform == "win32":
+            current, _, _ = self.ex.foreground_exe()
+            if current != exe:
+                return
+        idx = self.cfg.get("profiles", {}).get(exe)
         if idx is not None and 0 <= idx < len(self.layouts):
             self.switch(idx)
 
@@ -1899,8 +1951,12 @@ class FloatingPanel(QWidget):
             self.hide()
 
     def _show_home(self):
+        # A second launch, tray click or tour must not relocate an already visible panel.
+        if self.isVisible():
+            self.raise_()
+            return
         self.popped = False
-        if self.pinned_pos:
+        if self.pinned_pos is not None:
             self.move(self.pinned_pos)
         self.show()
         self.raise_()
@@ -1914,8 +1970,14 @@ class FloatingPanel(QWidget):
             self.pop_at_cursor()
 
     def call_press(self):
+        if self._call_down:
+            return
+        self._call_down = True
         self._call_t = time.monotonic()
         self._call_nav = False
+        if self._interacting():
+            self._call_nav = True
+            return
         if self._cursor_over():
             self.next_panel()                 # быстрая навигация: кнопка над панелью — следующая панель
             self._call_nav = True
@@ -1931,9 +1993,15 @@ class FloatingPanel(QWidget):
         self.pop_at_cursor()                  # Follow / временное закрепление: всплыть у пера
 
     def call_release(self):
+        if not self._call_down:
+            return
+        self._call_down = False
         if self._call_nav or not self.popped:
             return
-        if time.monotonic() - self._call_t > 0.35:   # удерживали — при отпускании прячем/возвращаем
+        if time.monotonic() - self._call_t > 0.35:
+            if self._interacting():
+                self._leave.start()
+                return
             self._return_home()
         # короткое нажатие: панель остаётся, пока перо не уйдёт (или Esc / повторное нажатие)
 

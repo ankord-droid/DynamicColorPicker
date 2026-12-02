@@ -205,6 +205,40 @@ class WidgetTests(unittest.TestCase):
         self.assertEqual(clone.opts,w.opts)
         np.testing.assert_allclose(clone._sample(.2,.1),w._sample(.2,.1))
 
+    def test_window_drag_and_show_home(self):
+        from PySide6.QtWidgets import QWidget
+        from PySide6.QtCore import QPoint
+        class Panel(ui.FloatingPanel):
+            def __init__(self):
+                QWidget.__init__(self)
+                self.layouts = [{"name":"1","items":[]}]
+                self.cur = 0
+                self._tab_capacity = 8
+                self._tab_offset = 0
+                self._drag_off = None
+                self.popped = False
+                self.pinned_pos = QPoint(5,5)
+                self.resize(360,500)
+        w = Panel()
+        w.show()
+        APP.processEvents()
+        w.move(50,60)
+        before = w.pos()
+        w._show_home()
+        self.assertEqual(w.pos(),before)
+        pos = w.card_rect().center()
+        event = SimpleNamespace(position=lambda:pos,button=lambda:Qt.LeftButton,
+                                globalPosition=lambda:pos,accept=lambda:None)
+        w.mousePressEvent(event)
+        self.assertIsNone(w._drag_off)
+        pos = w.card_rect().topLeft()+QPointF(30,10)
+        w.mousePressEvent(event)
+        self.assertIsNotNone(w._drag_off)
+        event.buttons = lambda:Qt.NoButton
+        w.mouseMoveEvent(event)
+        self.assertIsNone(w._drag_off)
+        self.assertEqual(w.pos(),before)
+
     def test_many_tabs(self):
         from PySide6.QtWidgets import QWidget
         from dcp_tabs import tab_window
@@ -265,6 +299,50 @@ class SyncTests(unittest.TestCase):
         w._absorb(msg)
         self.assertEqual(len(received),1)
         np.testing.assert_allclose(colorsys.hsv_to_rgb(*received[0]["main"]),rgb,atol=2e-9)
+
+    def test_pending_color_ack_and_stale_replies(self):
+        w = CompanionWorker(["127.0.0.1"],1,"test",0)
+        seen = []
+        w.colorReceived.connect(seen.append)
+        def msg(rgb, index=0):
+            h,s,v = colorsys.rgb_to_hsv(*rgb)
+            return {"detail":{"HSVColorMainH":round(h*MAX_U32),
+                "HSVColorMainS":round(s*MAX_U32),"HSVColorMainV":round(v*MAX_U32),
+                "CurrentColorIndex":index}}
+        old, new, later = (.2,.3,.4), (.7,.2,.1), (.1,.8,.2)
+        rev = w.set_color(new,0)
+        w._take_color()
+        w._retry_at = 0
+        w._absorb(msg(old))
+        self.assertEqual(seen,[])
+        self.assertIsNotNone(w._pending)
+        w._take_color()
+        w._absorb(msg(new))
+        self.assertEqual(len(seen),1)
+        self.assertEqual(seen[0]["revision"],rev)
+        w._absorb(msg(later))
+        self.assertEqual(len(seen),2)
+        w.set_color(new,0)
+        w._take_color()
+        target, revision, _ = w._await_color
+        w._await_color = (target,revision,time.monotonic()-1)
+        w._absorb(msg(old))
+        w._absorb(msg(old))
+        self.assertEqual(len(seen),2)
+        w._absorb(msg(later))
+        self.assertEqual(len(seen),3)
+
+    def test_queued_csp_reply_cannot_revert_local_edit(self):
+        state = core.ColorState()
+        link = core.CSPLink(state)
+        link.worker = SimpleNamespace(set_color=lambda *args: 7)
+        link.connected = True
+        state.set_color((.7,.2,.1),"orb")
+        d = {"main":(.4,.8,.5),"sub":(0,0,1),"index":0,"transparent":False}
+        link._on_csp_color(dict(d,revision=6))
+        np.testing.assert_allclose(state.color(),(.7,.2,.1))
+        link._on_csp_color(dict(d,revision=7))
+        np.testing.assert_allclose(state.color(),colorsys.hsv_to_rgb(.4,.8,.5))
 
     def test_color_state_csp_no_echo_and_local_send(self):
         state = core.ColorState()
