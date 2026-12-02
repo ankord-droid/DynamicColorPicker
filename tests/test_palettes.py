@@ -238,6 +238,10 @@ class WidgetTests(unittest.TestCase):
         w.mouseMoveEvent(event)
         self.assertIsNone(w._drag_off)
         self.assertEqual(w.pos(),before)
+        with patch.object(QApplication, "mouseButtons", return_value=Qt.MiddleButton):
+            self.assertFalse(w._interacting())
+        with patch.object(QApplication, "mouseButtons", return_value=Qt.LeftButton):
+            self.assertTrue(w._interacting())
 
     def test_many_tabs(self):
         from PySide6.QtWidgets import QWidget

@@ -1804,7 +1804,9 @@ class FloatingPanel(QWidget):
         self.canvasUpdated.emit(cols)
 
     def _interacting(self):
-        return bool(QApplication.mouseButtons() or QApplication.activePopupWidget() or
+        # Middle button may itself be the configured call key. Only drawing/selection buttons block it.
+        buttons = QApplication.mouseButtons() & (Qt.LeftButton | Qt.RightButton)
+        return bool(buttons or QApplication.activePopupWidget() or
                     QApplication.activeModalWidget() or self._drag_off is not None)
 
     def _on_app(self, exe):
@@ -1820,7 +1822,10 @@ class FloatingPanel(QWidget):
             return
         self._profile_pending = None
         if sys.platform == "win32":
-            current, _, _ = self.ex.foreground_exe()
+            try:
+                current, _, _ = self.ex.foreground_exe()
+            except Exception:
+                return
             if current != exe:
                 return
         idx = self.cfg.get("profiles", {}).get(exe)
@@ -2023,6 +2028,8 @@ class FloatingPanel(QWidget):
 
     # ---------------- hotkey actions
     def on_action_press(self, act):
+        if (act in ("toggle", "next_panel", "prev_panel") or act.startswith("panel_")) and self._interacting():
+            return
         s = self.state
         if act == "call":
             self.call_press()

@@ -11,7 +11,7 @@ permissions:
 
 concurrency:
   group: dynamic-release-2.7.2
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   release:
@@ -53,6 +53,8 @@ jobs:
         run: |
           $tag = 'v2.7.2'
           $repo = $env:GITHUB_REPOSITORY
+          $head = gh api "repos/$repo/git/ref/heads/feature/luma-lighting-orb" --jq '.object.sha'
+          if ($LASTEXITCODE -ne 0 -or $head -ne $env:GITHUB_SHA) { throw 'Superseded release build' }
           $files = @('dist/DynamicColorPicker-v2.7.2.exe','dist/DynamicColorPicker-Setup-v2.7.2.exe','dist/SHA256SUMS-v2.7.2.txt')
           gh release view $tag --repo $repo *> $null
           if ($LASTEXITCODE -eq 0) { throw 'Release already exists; refusing to overwrite it' }
