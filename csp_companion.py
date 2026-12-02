@@ -207,6 +207,9 @@ class CompanionWorker(QThread):
                 self.toolReceived.emit(dict(t))
         if not isinstance(d, dict) or "HSVColorMainH" not in d or time.monotonic() < self._quiet_until:
             return
+        with self._lock:
+            if self._pending is not None:
+                return  # do not overwrite a newer local color with a stale poll
         f = lambda k: d.get(k, 0) / MAX_U32
         self.colorReceived.emit({
             "main": (f("HSVColorMainH"), f("HSVColorMainS"), f("HSVColorMainV")),
@@ -267,8 +270,10 @@ class CompanionWorker(QThread):
                         if tag:
                             self.replied.emit(tag, None)
                 if pending:
-                    self._quiet_until = now + 0.35     # не принимать «эхо» старого цвета
+                    # Start the quiet window immediately before sending, not before a long Quick Access queue.
+                    self._quiet_until = time.monotonic() + 0.35
                     self._send("SetCurrentColor", json.dumps(pending))
+                    self._quiet_until = time.monotonic() + 0.35
                 if size is not None:                   # SetBrushSize / SetAlpha — «голое» число в detail
                     self._tool_quiet = now + 0.35
                     self._send("SetBrushSize", json.dumps(round(size, 2)))
