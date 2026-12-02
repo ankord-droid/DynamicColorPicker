@@ -22,5 +22,19 @@ jobs:
         run: python -m pip install PySide6 numpy opencv-python-headless pynput pywin32
       - name: Compile
         run: python -m compileall -q .
-      - name: Tests
-        run: python -m unittest discover -s tests -v
+      - name: Math and editor transport tests
+        run: python -X faulthandler -m unittest discover -s tests -p test_palettes.py -v -k MathTests
+      - name: Qt widget tests
+        if: ${{ always() }}
+        shell: pwsh
+        run: |
+          $env:PYTHONPATH = "$PWD;$PWD/tests"
+          $failed = 0
+          foreach ($case in @("test_focus_mask_uses_straight_alpha", "test_luma_projection_marker_lock_and_full", "test_orb_presets_and_persistence", "test_preview_keeps_options")) {
+            python -X faulthandler -m unittest -v "test_palettes.WidgetTests.$case"
+            if ($LASTEXITCODE -ne 0) { $failed = 1 }
+          }
+          exit $failed
+      - name: Synchronization tests
+        if: ${{ always() }}
+        run: python -X faulthandler -m unittest discover -s tests -v -k SyncTests
