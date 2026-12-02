@@ -2309,9 +2309,9 @@ class SettingsDialog(DarkDialog):
         self.theme = self._combo([("dark", "Тёмная"), ("light", "Светлая")], self.cfg.get("theme", "dark"))
         v.addWidget(self.theme)
         v.addWidget(self._head("Светлота для Luma-палитры, Тона и Контраста"))
-        self.metric = self._combo([("rec601", "Luma Rec.601 — взвешенный RGB"),
+        self.luma_metric_combo = self._combo([("rec601", "Luma Rec.601 — взвешенный RGB"),
                                    ("cielab", "CIE L* — по восприятию глаза")], self.cfg.get("luma_metric", "rec601"))
-        v.addWidget(self.metric)
+        v.addWidget(self.luma_metric_combo)
         v.addWidget(self._head("Ширина панели"))
         self.width_s, wl = self._slider(200, 460, self.panel.width_px, lambda x: f"{x} px")
         v.addLayout(wl)
@@ -2430,7 +2430,7 @@ class SettingsDialog(DarkDialog):
                 "bindings": {a: c for a, c in self.bindings.items() if c},
                 "suppress_keys": self.suppress.isChecked(), "middle_click": self.middle.isChecked(),
                 "theme": self.theme.currentData(), "width_px": self.width_s.value(),
-                "luma_metric": self.metric.currentData(),
+                "luma_metric": self.luma_metric_combo.currentData(),
                 "max_len": 0 if ml < 200 else ml,
                 "profiles": self._profiles(), "autostart": self.autostart.isChecked(),
                 "update_check": self.updates.isChecked()}

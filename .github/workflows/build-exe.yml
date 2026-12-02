@@ -3,7 +3,8 @@ name: Build Windows exe
 on:
   push:
     branches: [main]
-    tags: ["v*"]
+    # Version tags may be published by the local release script.
+    # Use workflow_dispatch on a tag to build manually; avoid competing uploads.
   workflow_dispatch:
 
 permissions:
