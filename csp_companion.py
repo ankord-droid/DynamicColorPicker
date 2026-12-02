@@ -261,6 +261,11 @@ class CompanionWorker(QThread):
                     size, self._pending_size = self._pending_size, None
                     alpha, self._pending_alpha = self._pending_alpha, None
                     reqs, self._requests = self._requests, []
+                if pending:
+                    # Start the quiet window immediately before sending, not before a long Quick Access queue.
+                    self._quiet_until = time.monotonic() + 0.35
+                    self._send("SetCurrentColor", json.dumps(pending))
+                    self._quiet_until = time.monotonic() + 0.35
                 for cmd, det, tag in reqs:
                     try:
                         r = self._send(cmd, det, timeout=6)
@@ -269,11 +274,6 @@ class CompanionWorker(QThread):
                     except TimeoutError:
                         if tag:
                             self.replied.emit(tag, None)
-                if pending:
-                    # Start the quiet window immediately before sending, not before a long Quick Access queue.
-                    self._quiet_until = time.monotonic() + 0.35
-                    self._send("SetCurrentColor", json.dumps(pending))
-                    self._quiet_until = time.monotonic() + 0.35
                 if size is not None:                   # SetBrushSize / SetAlpha — «голое» число в detail
                     self._tool_quiet = now + 0.35
                     self._send("SetBrushSize", json.dumps(round(size, 2)))

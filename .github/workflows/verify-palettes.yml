@@ -1,0 +1,26 @@
+name: Palette verification
+on:
+  push:
+    branches:
+      - feature/luma-lighting-orb
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-latest
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Dependencies
+        run: python -m pip install PySide6 numpy opencv-python-headless pynput pywin32
+      - name: Compile
+        run: python -m compileall -q .
+      - name: Tests
+        run: python -m unittest discover -s tests -v

@@ -1137,7 +1137,7 @@ class SwatchesComp(Comp):
 
 
 COMPONENTS = [
-    ("Color Picker", [("wheel", "Color Wheel", "◌"), ("luma", "Luma-Based Palette", "⛵")]),
+    ("Color Picker", [("wheel", "Color Wheel", "◌"), ("luma", "Luma-палитра", "⛵")]),
     ("Color Slider", [("slider:" + s, s, "☰") for s in ("RGB", "HSL", "HSV", "V-HSV", "LAB", "LCH", "CMYK")]),
     ("Color Management", [("history", "History", "↺"), ("fgbg", "Foreground/Background Color", "◐"),
                           ("swatches", "Swatches", "▦")]),
