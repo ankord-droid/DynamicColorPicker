@@ -605,152 +605,215 @@ class WheelComp(Comp):
 
 
 class LumaComp(Comp):
-    """Luma-Based Palette: срез гаммы sRGB на текущей светлоте (Rec.601 luma или CIE L*) + слайдер светлоты."""
+    """Fixed-lightness gamut slice, or a full hue/lightness map."""
     KEY = "luma"
-    NEAR = 8
 
     @property
     def AB(self):
-        return 118 if LUMA_METRIC["value"] == "cielab" else 100
-
-    def adjust(self, step, pos):
-        self.L = min(100, max(0, self.L + step))
-        self.state.set_color(luma_lch_in_gamut(self.L, self.C, self.H), self, True)
-        self.update()
-        return True
+        return 118 if self.metric == "cielab" else 100
 
     def __init__(self, app, opts=None):
         super().__init__(app, opts)
+        from dcp_palette_math import chroma_limit
+        self.metric = LUMA_METRIC["value"]
         self.view = self.opts.get("view", "focused")
+        if self.view not in ("focused", "full"):
+            self.view = "focused"
+        self.locked = bool(self.opts.get("locked", False))
         self.L, self.C, self.H = self._lch()
+        if self.locked and self.opts.get("metric") == self.metric:
+            self.L = float(np.clip(self.opts.get("locked_L", self.L), 0, 100))
+        limit = float(chroma_limit(self.L, self.H, self.metric))
+        self.fraction = min(1., self.C/limit) if limit > 1e-8 else 0.
         self._img = self._img_key = None
         self._drag = None
         self._before = None
         self._mpos = QPointF()
-        self.btn = IconButton("luma", self, 24, "Focused / Full палитра")
+        self.btn = QPushButton(self)
+        self.btn.setObjectName("tbtn")
+        self.btn.setFocusPolicy(Qt.NoFocus)
         self.btn.clicked.connect(self._toggle)
+        self.lock_btn = QPushButton(self)
+        self.lock_btn.setObjectName("tbtn")
+        self.lock_btn.setFocusPolicy(Qt.NoFocus)
+        self.lock_btn.setCheckable(True)
+        self.lock_btn.clicked.connect(self._lock)
         self.state.changed.connect(self._on_state)
+        self._labels()
 
     def heightFor(self, w):
-        return int(w * 0.8) + 34
+        return int(w * .80) + 99
 
     def resizeEvent(self, e):
-        self.btn.move(self.width() - 25, self.height() - 26)
+        self.btn.setGeometry(0, 0, self.width()//2, 25)
+        self.lock_btn.setGeometry(self.width()//2, 0, self.width()-self.width()//2, 25)
+
+    def _labels(self):
+        self.btn.setText("Срез" if self.view == "focused" else "Спектр")
+        self.btn.setToolTip("Переключить срез светлоты / весь спектр")
+        self.lock_btn.setChecked(self.locked)
+        self.lock_btn.setText("Тон: фикс." if self.locked else "Тон: своб.")
+        self.lock_btn.setToolTip("Фиксация светлоты: выбор оттенка без изменения тона")
+        self.opts.update(view=self.view, locked=self.locked, locked_L=self.L, metric=self.metric)
 
     def _lch(self):
-        L, a, b = luma_lab(np.array(self.state.color()))
-        return float(L), float(math.hypot(a, b)), float(math.degrees(math.atan2(b, a)) % 360)
+        L, a, b = luma_lab(np.array(self.state.color()), self.metric)
+        return float(np.clip(L, 0, 100)), float(math.hypot(a, b)), float(math.degrees(math.atan2(b, a)) % 360)
 
     def _toggle(self):
-        self.view = self.opts["view"] = "full" if self.view == "focused" else "focused"
+        self.view = "full" if self.view == "focused" else "focused"
+        self._on_state(None)
+        self._labels()
         self._img_key = None
         self.update()
 
+    def _lock(self, checked):
+        self.locked = bool(checked)
+        if not self.locked:
+            self._on_state(None)
+        self._labels()
+        self.update()
+
     def _on_state(self, src):
-        if src is self:
+        if src is self or self._drag:
             return
+        from dcp_palette_math import chroma_limit
         L, C, H = self._lch()
-        if C < 1.5:
+        if C < 1e-5:
             H = self.H
-        self.L, self.C, self.H = L, C, H
+        if not self.locked:
+            self.L = L
+        self.C, self.H = C, H
+        limit = float(chroma_limit(L, H, self.metric))
+        if limit > 1e-8:
+            self.fraction = min(1., C/limit)
         self.update()
 
     def _card(self):
-        return QRectF(0, 0, self.width(), self.height() - 34)
+        return QRectF(0, 27, self.width(), self.height()-99)
 
     def _area(self):
         c = self._card()
         if self.view == "full":
-            return c.adjusted(12, 12, -12, -12)
-        side = min(c.width(), c.height()) - 18
-        return QRectF(c.center().x() - side / 2, c.center().y() - side / 2, side, side)
+            return c.adjusted(8, 8, -8, -8)
+        side = min(c.width(), c.height())-16
+        return QRectF(c.center().x()-side/2, c.center().y()-side/2, side, side)
 
-    def _image(self, area):
+    def _image(self):
+        from dcp_palette_math import luma_color
+        n = 181
         if self.view == "full":
-            n = 96
-            Cf = max(self.C, 30)
-            key = ("full", round(Cf / 3), LUMA_METRIC["value"])
+            key = ("full", self.fraction, self.metric)
             if key != self._img_key:
-                Hs = np.linspace(0, 360, n)
-                Ls = np.linspace(100, 0, n)
-                Hg, Lg = np.meshgrid(Hs, Ls)
-                hr = np.radians(Hg)
-                lo, hi = np.zeros_like(Hg), np.full_like(Hg, Cf)
-                for _ in range(10):
-                    mid = (lo + hi) / 2
-                    rgb = luma_lab2rgb(np.stack([Lg, mid * np.cos(hr), mid * np.sin(hr)], -1))
-                    ok = np.all((rgb > -1e-4) & (rgb < 1 + 1e-4), -1)
-                    lo, hi = np.where(ok, mid, lo), np.where(ok, hi, mid)
-                rgb = luma_lab2rgb(np.stack([Lg, lo * np.cos(hr), lo * np.sin(hr)], -1))
-                self._img = np_to_qimage(np.clip(rgb, 0, 1))
+                H, L = np.meshgrid(np.linspace(0, 360, n), np.linspace(100, 0, n))
+                rgb, _ = luma_color(L, self.fraction, H, self.metric, relative=True)
+                self._img = np_to_qimage(rgb)
                 self._img_key = key
         else:
-            n = 120
-            key = ("foc", round(self.L, 1), LUMA_METRIC["value"])
+            key = ("focused", self.L, self.metric)
             if key != self._img_key:
                 ab = np.linspace(-self.AB, self.AB, n)
                 A, B = np.meshgrid(ab, ab[::-1])
-                rgb = luma_lab2rgb(np.stack([np.full_like(A, self.L), A, B], -1))
-                over = np.maximum(rgb.max(-1) - 1, -rgb.min(-1))
-                alpha = np.clip(1 - over * 30, 0, 1)
-                rgb = np.clip(rgb, 0, 1)
-                self._img = np_to_qimage(np.concatenate([rgb * alpha[..., None], alpha[..., None]], -1))
+                rgb = luma_lab2rgb(np.stack([np.full_like(A, self.L), A, B], -1), self.metric)
+                valid = np.all((rgb >= -1e-7) & (rgb <= 1+1e-7), -1)
+                # Format_RGBA8888 uses straight alpha, not premultiplied RGB.
+                self._img = np_to_qimage(np.concatenate([np.clip(rgb, 0, 1), valid[..., None]], -1))
                 self._img_key = key
         return self._img
 
     def _marker(self, area):
+        L, C, H = self._lch()
+        # A locked slice can deliberately differ from the editor's active color.
+        if self.locked and abs(L-self.L) > .25:
+            return None
+        if C < 1e-5:
+            H = self.H
         if self.view == "full":
-            return QPointF(area.left() + self.H / 360 * area.width(), area.top() + (1 - self.L / 100) * area.height())
-        a = self.C * math.cos(math.radians(self.H))
-        b = self.C * math.sin(math.radians(self.H))
-        return QPointF(area.left() + (a + self.AB) / (2 * self.AB) * area.width(),
-                       area.top() + (self.AB - b) / (2 * self.AB) * area.height())
+            return QPointF(area.left()+H/360*area.width(), area.top()+(1-L/100)*area.height())
+        a, b = C*math.cos(math.radians(H)), C*math.sin(math.radians(H))
+        return QPointF(area.left()+(a+self.AB)/(2*self.AB)*area.width(),
+                       area.top()+(self.AB-b)/(2*self.AB)*area.height())
 
     def _slider_rect(self):
-        return QRectF(6, self.height() - 22, self.width() - 40, 10)
+        return QRectF(9, self.height()-44, self.width()-18, 9)
+
+    def _chroma_rect(self):
+        return QRectF(9, self.height()-12, self.width()-18, 8)
 
     def paintEvent(self, e):
+        from dcp_palette_math import luma_color
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
-        card = self._card()
         p.setPen(Qt.NoPen)
         p.setBrush(CARD2)
-        p.drawRoundedRect(card, 12, 12)
+        p.drawRoundedRect(self._card(), 12, 12)
         area = self._area()
-        p.save()
-        p.setClipPath(card_path(area, 6 if self.view == "full" else 0))
-        p.drawImage(area, self._image(area))
-        p.restore()
+        p.drawImage(area, self._image())
         m = self._marker(area)
-        p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(QColor(0, 0, 0, 120), 3))
-        p.drawEllipse(m, 6, 6)
-        p.setPen(QPen(QColor("#F4F6FB"), 1.8))
-        p.drawEllipse(m, 6, 6)
-        stops = [to_qcolor(luma_lch_in_gamut(Li, self.C, self.H)) for Li in range(0, 101, 10)]
+        if m is not None:
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(0, 0, 0, 150), 3))
+            p.drawEllipse(m, 6, 6)
+            p.setPen(QPen(QColor("#F4F6FB"), 1.8))
+            p.drawEllipse(m, 6, 6)
         sr = self._slider_rect()
-        if self.view == "focused":
-            # подсвеченный диапазон близкой светлоты (±NEAR)
-            a = max(0, self.L - self.NEAR) / 100
-            b = min(100, self.L + self.NEAR) / 100
-            band = QRectF(sr.left() + a * sr.width() - 2, sr.top() - 5, (b - a) * sr.width() + 4, sr.height() + 10)
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor(255, 255, 255, 40))
-            p.drawRoundedRect(band, 6, 6)
-        draw_bar(p, sr, stops, self.L / 100, knob="rect")
+        p.setPen(DIM)
+        metric = "L*" if self.metric == "cielab" else "Y′"
+        p.drawText(QRectF(8, sr.top()-20, self.width()-16, 17), Qt.AlignLeft | Qt.AlignVCenter,
+                   f"{metric} {self.L:.1f}" + ("  ·  фикс." if self.locked else ""))
+        relative = self.view == "full"
+        colors, _ = luma_color(np.linspace(0, 100, 17), self.fraction if relative else self.C,
+                               self.H, self.metric, relative)
+        draw_bar(p, sr, [to_qcolor(c) for c in colors], self.L/100, knob="rect")
+        if relative:
+            cr = self._chroma_rect()
+            p.setPen(DIM)
+            p.drawText(QRectF(8, cr.top()-17, self.width()-16, 16), Qt.AlignLeft | Qt.AlignVCenter,
+                       f"Хрома {self.fraction*100:.0f}%")
+            colors, _ = luma_color(self.L, np.linspace(0, 1, 13), self.H, self.metric, True)
+            draw_bar(p, cr, [to_qcolor(c) for c in colors], self.fraction)
+        elif m is None:
+            p.setPen(DIM)
+            p.drawText(QRectF(8, self.height()-25, self.width()-16, 20), Qt.AlignCenter,
+                       "Текущий цвет вне среза")
         if self._drag and self._before:
             draw_compare(p, self._mpos, self.state.color(), self._before, self.rect())
+
+    def _select(self, L, C, H, relative=False, commit=True):
+        from dcp_palette_math import luma_color, chroma_limit
+        rgb, actual = luma_color(L, C, H, self.metric, relative)
+        self.L, self.C, self.H = float(L), float(actual), float(H) % 360
+        limit = float(chroma_limit(L, H, self.metric))
+        if relative:
+            self.fraction = float(np.clip(C, 0, 1))
+        elif limit > 1e-8:
+            self.fraction = min(1., self.C/limit)
+        self.opts["locked_L"] = self.L
+        self.state.set_color(rgb, self, commit)
+        self.update()
+
+    def adjust(self, step, pos):
+        if self.view == "full" and self._chroma_rect().adjusted(-8, -8, 8, 8).contains(pos):
+            self._select(self.L, np.clip(self.fraction+step*.02, 0, 1), self.H, True)
+            return True
+        if self.locked:
+            return True
+        relative = self.view == "full"
+        self._select(np.clip(self.L+step, 0, 100), self.fraction if relative else self.C, self.H, relative)
+        return True
 
     def mousePressEvent(self, e):
         if e.button() != Qt.LeftButton:
             return
         pos = e.position()
-        if self._slider_rect().adjusted(-8, -8, 8, 8).contains(pos):
+        if self.view == "full" and self._chroma_rect().adjusted(-6,-6,6,6).contains(pos):
+            self._drag = "chroma"
+        elif not self.locked and self._slider_rect().adjusted(-6,-6,6,6).contains(pos):
             self._drag = "slider"
-        elif self._card().contains(pos):
+        elif self._area().contains(pos):
             self._drag = "map"
         else:
-            self._drag = None
+            return
         self._before = self.state.color()
         self._apply(pos, False)
 
@@ -758,30 +821,38 @@ class LumaComp(Comp):
         self._apply(e.position(), False)
 
     def mouseReleaseEvent(self, e):
-        self._apply(e.position(), True)
-        self._drag = None
-        self.update()
+        if e.button() == Qt.LeftButton and self._drag:
+            self._apply(e.position(), True)
+            self._drag = None
+            self.update()
 
     def _apply(self, pos, commit):
         if not self._drag:
             return
         self._mpos = pos
-        if self._drag == "slider":
-            r = self._slider_rect()
-            self.L = min(100, max(0, (pos.x() - r.left()) / r.width() * 100))
-        else:
-            area = self._area()
-            fx = min(1, max(0, (pos.x() - area.left()) / area.width()))
-            fy = min(1, max(0, (pos.y() - area.top()) / area.height()))
-            if self.view == "full":
-                self.H, self.L = fx * 360, (1 - fy) * 100
-                self.C = max(self.C, 30)
+        L, C, H = self.L, self.C, self.H
+        relative = self.view == "full"
+        if relative:
+            C = self.fraction
+        if self._drag in ("slider", "chroma"):
+            r = self._slider_rect() if self._drag == "slider" else self._chroma_rect()
+            t = float(np.clip((pos.x()-r.left())/r.width(), 0, 1))
+            if self._drag == "slider":
+                L = t*100
             else:
-                a, b = fx * 2 * self.AB - self.AB, self.AB - fy * 2 * self.AB
-                self.C, self.H = math.hypot(a, b), math.degrees(math.atan2(b, a)) % 360
-        rgb = luma_lch_in_gamut(self.L, self.C, self.H)
-        self.state.set_color(rgb, self, commit)
-        self.update()
+                C = t
+        else:
+            r = self._area()
+            fx = float(np.clip((pos.x()-r.left())/r.width(), 0, 1))
+            fy = float(np.clip((pos.y()-r.top())/r.height(), 0, 1))
+            if relative:
+                H = (fx*360) % 360
+                if not self.locked:
+                    L = (1-fy)*100
+            else:
+                a, b = fx*2*self.AB-self.AB, self.AB-fy*2*self.AB
+                C, H = math.hypot(a,b), math.degrees(math.atan2(b,a)) % 360
+        self._select(L, C, H, relative, commit)
 
 
 class FGBGComp(Comp):
@@ -1505,6 +1576,7 @@ class FloatingPanel(QWidget):
         self._leave.stop()
         if d.exec():
             v = d.values()
+            self.layouts[self.cur]["items"] = self.body.items()
             self.cfg.update(v)
             self.mode, self.side = v["mode"], v["side"]
             self.width_px, self.max_len = v["width_px"], v["max_len"]
@@ -2506,7 +2578,7 @@ class Preview(QWidget):
 
     def __init__(self, panel, items):
         super().__init__()
-        self.panel, self.items = panel, [dict(i) for i in items]
+        self.panel, self.items = panel, copy.deepcopy(items)
         self.setAcceptDrops(True)
         self.lay = QVBoxLayout(self)
         self.lay.setContentsMargins(0, 0, 0, 0)
@@ -2528,6 +2600,7 @@ class Preview(QWidget):
             c = make_comp(self.panel, it)
             if not c:
                 continue
+            it["opts"] = c.opts  # keep edited options when preview is rebuilt or accepted
             c.setFixedSize(bw, c.heightFor(bw))
             ei = EditItem(c, i)
             ei.removed.connect(self._remove)
@@ -2933,6 +3006,7 @@ import dcp_extras  # noqa: E402,F401  — регистрирует дополн�
 import dcp_extras2  # noqa: E402,F401
 import dcp_refboard  # noqa: E402,F401
 import dcp_control  # noqa: E402,F401
+import dcp_lighting  # noqa: E402,F401
 
 if __name__ == "__main__":
     main()
