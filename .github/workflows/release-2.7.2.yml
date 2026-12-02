@@ -72,3 +72,4 @@ jobs:
           }
           gh release edit $tag --repo $repo --draft=false --latest
           if ($LASTEXITCODE -ne 0) { throw 'Publishing failed' }
+

@@ -11,7 +11,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
-from PySide6.QtCore import QPointF, QCoreApplication, QEvent, Qt
+from PySide6.QtCore import QPointF, QCoreApplication, QEvent, Qt, QTimer
 from PySide6.QtWidgets import QApplication
 from PySide6.QtGui import QImage
 import dcp_app as ui
@@ -217,6 +217,8 @@ class WidgetTests(unittest.TestCase):
                 self._tab_offset = 0
                 self._drag_off = None
                 self.popped = False
+                self.cfg = {}
+                self._leave = QTimer(self, singleShot=True)
                 self.pinned_pos = QPoint(5,5)
                 self.resize(360,500)
         w = Panel()
@@ -253,6 +255,10 @@ class WidgetTests(unittest.TestCase):
                 self.cur = 23
                 self._tab_capacity = 8
                 self._tab_offset = 0
+                self._drag_off = None
+                self.popped = False
+                self.cfg = {}
+                self._leave = QTimer(self, singleShot=True)
                 self.resize(360,500)
         w = Panel()
         entries = w._tab_entries()

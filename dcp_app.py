@@ -1524,7 +1524,7 @@ class FloatingPanel(QWidget):
             e.accept()
 
     def _finish_drag(self):
-        if self._drag_off is not None and not self.popped:
+        if getattr(self, "_drag_off", None) is not None and not self.popped:
             self.pinned_pos = self.pos()
         self._drag_off = None
 
@@ -2011,11 +2011,12 @@ class FloatingPanel(QWidget):
         # короткое нажатие: панель остаётся, пока перо не уйдёт (или Esc / повторное нажатие)
 
     def leaveEvent(self, e):
-        if self.popped and self.cfg.get("auto_return", True):
+        if getattr(self, "popped", False) and hasattr(self, "_leave") and self.cfg.get("auto_return", True):
             self._leave.start()
 
     def enterEvent(self, e):
-        self._leave.stop()
+        if hasattr(self, "_leave"):
+            self._leave.stop()
 
     def _maybe_return(self):
         if self.popped and not self.frameGeometry().contains(QCursor.pos()) and not QApplication.mouseButtons() \
