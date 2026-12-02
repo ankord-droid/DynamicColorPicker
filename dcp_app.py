@@ -21,7 +21,8 @@ from dcp_core import *          # цветовая математика, ColorSt
 from dcp_core import APP_VERSION
 import csp_companion as cspc
 from dcp_formats import import_palettes, export_palette, IMPORT_FILTER, EXPORT_FILTER
-from dcp_hotkeys import HotkeyManager, ACTIONS, DEFAULT_BINDINGS, combo_name
+from dcp_hotkeys import HotkeyManager, ACTIONS, DEFAULT_BINDINGS, combo_name, MAX_PANELS
+from dcp_tabs import tab_window, remap_profiles, next_name
 
 # ============================================================== theme
 from string import Template
@@ -40,7 +41,7 @@ THEMES = {
 }
 ACCENT = QColor("#2F6BFF")
 TABW, SHADOW, PAD, HEADER = 26, 12, 14, 44
-MAX_PANELS = 4
+VISIBLE_TABS = 8
 
 QSS_T = Template("""
 * { color:$TXT; font-family:'Segoe UI','Inter',sans-serif; font-size:9pt; }
@@ -1214,7 +1215,7 @@ def ps_set(state):
 
 
 class FloatingPanel(QWidget):
-    """Главное окно: парящая карточка без рамки с боковыми вкладками панелей (до 4)."""
+    """Главное окно: парящая карточка без рамки с боковыми вкладками панелей."""
     canvasUpdated = Signal(list)
     _tour = None
 
@@ -1233,7 +1234,9 @@ class FloatingPanel(QWidget):
             {"name": "2", "items": [{"key": "luma"}, {"key": "fgbg"}, {"key": "slider:CMYK"},
                                     {"key": "swatches"}, {"key": "history"}]},
         ])[:MAX_PANELS]
-        self.cur = min(self.cfg.get("cur", 0), len(self.layouts) - 1)
+        self.cur = max(0, min(self.cfg.get("cur", 0), len(self.layouts) - 1))
+        self._tab_offset = 0
+        self._tab_capacity = VISIBLE_TABS
         old_scale = {"S": 252, "M": 296, "L": 352}.get(self.cfg.get("scale"), 296)
         self.width_px = int(self.cfg.get("width_px", old_scale))
         self.max_len = int(self.cfg.get("max_len", 0))          # 0 = авто
@@ -1394,13 +1397,21 @@ class FloatingPanel(QWidget):
         bw = self.body_width()
         self.body.relayout(bw)
         bh = self.body.height()
-        view = min(bh, self.max_len) if self.max_len > 0 else bh
+        screen = QGuiApplication.screenAt(self.frameGeometry().center()) or QGuiApplication.primaryScreen()
+        screen_h = screen.availableGeometry().height() if screen else 900
+        card_h = max(160, screen_h - 2*SHADOW)
+        view = min(bh, max(1, card_h - HEADER - PAD - 4))
+        if self.max_len > 0:
+            view = min(view, self.max_len)
         sb = 10 if view < bh else 0
         self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded if sb else Qt.ScrollBarAlwaysOff)
         cw = bw + 2 * PAD + sb
         ch = HEADER + view + PAD + 4
-        tabs_h = 56 + (len(self.layouts) + 1) * 38
-        ch = max(ch, tabs_h)
+        # Keep the tab strip inside the monitor; arrows and + remain visible.
+        self._tab_capacity = min(VISIBLE_TABS, max(1, (int(card_h)-132)//38))
+        shown = min(len(self.layouts), self._tab_capacity)
+        tabs_h = 56 + shown*38 + 38 + (38 if len(self.layouts)>shown else 0)
+        ch = min(card_h, max(ch, tabs_h))
         self.setFixedSize(int(cw + TABW + 2 * SHADOW), int(ch + 2 * SHADOW))
         cr = self.card_rect()
         self.scroll.setGeometry(int(cr.left() + PAD), int(cr.top() + HEADER), bw + sb, view)
@@ -1413,24 +1424,42 @@ class FloatingPanel(QWidget):
         self.eye_btn.move(int(cr.right() - 96), int(cr.top() + 10))
         self.update()
 
-    def _tab_rects(self):
+    def _tab_entries(self):
         cr = self.card_rect()
-        n = len(self.layouts)
-        out = [QRectF(SHADOW + 2, cr.top() + 50 + i * 38, TABW + 10, 34) for i in range(n)]
-        if n < MAX_PANELS:
-            out.append(QRectF(SHADOW + 2, cr.top() + 50 + n * 38, TABW + 10, 28))
+        start, stop = tab_window(len(self.layouts), self.cur, self._tab_capacity, self._tab_offset)
+        self._tab_offset = start
+        overflow = len(self.layouts) > self._tab_capacity
+        x, y = SHADOW+2, cr.top()+50
+        out = []
+        if overflow:
+            out.append(("up", QRectF(x, y, TABW+10, 17)))
+            y += 19
+        for i in range(start, stop):
+            out.append((i, QRectF(x, y, TABW+10, 34)))
+            y += 38
+        if overflow:
+            out.append(("down", QRectF(x, y, TABW+10, 17)))
+            y += 19
+        if len(self.layouts) < MAX_PANELS:
+            out.append(("add", QRectF(x, y, TABW+10, 28)))
         return out
+
+    def _tab_rects(self):
+        return [r for _, r in self._tab_entries()]
+
+    def _tab_text(self, key):
+        return {"up": "⌃", "down": "⌄", "add": "+"}.get(key, "") if isinstance(key, str) else self.layouts[key]["name"][:2]
 
     def paintEvent(self, e):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        tabs = self._tab_rects()
+        tabs = self._tab_entries()
         f = p.font()
         f.setBold(True)
         f.setPointSize(10)
         p.setFont(f)
-        for i, r in enumerate(tabs):
-            if i == self.cur:
+        for key, r in tabs:
+            if key == self.cur:
                 continue
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(0, 0, 0, 40))
@@ -1438,27 +1467,33 @@ class FloatingPanel(QWidget):
             p.setBrush(TAB_OFF)
             p.drawRoundedRect(r, 8, 8)
             p.setPen(DIM)
-            p.drawText(QRectF(r.left(), r.top(), TABW - 2, r.height()), Qt.AlignCenter,
-                       "+" if i == len(self.layouts) else self.layouts[i]["name"][:2])
+            p.drawText(QRectF(r.left(), r.top(), TABW-2, r.height()), Qt.AlignCenter, self._tab_text(key))
         paint_card(p, self.card_rect())
-        r = tabs[self.cur]
-        p.setPen(Qt.NoPen)
-        p.setBrush(TAB_ON)
-        p.drawRoundedRect(r, 8, 8)
-        p.drawRect(QRectF(r.right() - 10, r.top(), 12, r.height()))
-        p.setPen(TITLE)
-        p.drawText(QRectF(r.left(), r.top(), TABW - 2, r.height()), Qt.AlignCenter, self.layouts[self.cur]["name"][:2])
+        r = next((r for key,r in tabs if key == self.cur), None)
+        if r is not None:
+            p.setPen(Qt.NoPen)
+            p.setBrush(TAB_ON)
+            p.drawRoundedRect(r, 8, 8)
+            p.drawRect(QRectF(r.right()-10, r.top(), 12, r.height()))
+            p.setPen(TITLE)
+            p.drawText(QRectF(r.left(), r.top(), TABW-2, r.height()), Qt.AlignCenter, self._tab_text(self.cur))
 
     def mousePressEvent(self, e):
         pos = e.position()
-        for i, r in enumerate(self._tab_rects()):
-            if r.contains(pos) and pos.x() < self.card_rect().left() + 2:
-                if i == len(self.layouts):
-                    self.add_layout()
-                elif e.button() == Qt.RightButton:
-                    self._tab_menu(i, e.globalPosition().toPoint())
-                else:
-                    self.switch(i)
+        for key, r in self._tab_entries():
+            if r.contains(pos) and pos.x() < self.card_rect().left()+2:
+                if isinstance(key, int):
+                    if e.button() == Qt.RightButton:
+                        self._tab_menu(key, e.globalPosition().toPoint())
+                    elif e.button() == Qt.LeftButton:
+                        self.switch(key)
+                elif e.button() == Qt.LeftButton:
+                    if key == "add":
+                        self.add_layout()
+                    elif key == "up":
+                        self.switch(max(0,self.cur-1))
+                    elif key == "down":
+                        self.switch(min(len(self.layouts)-1,self.cur+1))
                 return
         if e.button() == Qt.LeftButton:
             self._drag_off = e.globalPosition().toPoint() - self.pos()
@@ -1492,47 +1527,69 @@ class FloatingPanel(QWidget):
         self.switch((self.cur + d) % len(self.layouts))
 
     def add_layout(self):
-        if len(self.layouts) >= MAX_PANELS:
+        if self._tour is not None or len(self.layouts) >= MAX_PANELS:
             return
         self.layouts[self.cur]["items"] = self.body.items()
-        self.layouts.append({"name": str(len(self.layouts) + 1), "items": [{"key": "wheel"}]})
-        self.switch(len(self.layouts) - 1)
+        self.layouts.append({"name": next_name(self.layouts), "items": [{"key": "wheel"}]})
+        self.switch(len(self.layouts)-1)
         self.open_editor()
 
     def _tab_menu(self, i, gpos):
         m = QMenu(self)
         m.addAction("Переименовать", lambda: self._rename(i))
         d = m.addAction("Дублировать", lambda: self._dup(i))
-        d.setEnabled(len(self.layouts) < MAX_PANELS)
+        d.setEnabled(len(self.layouts) < MAX_PANELS and self._tour is None)
         x = m.addAction("Удалить", lambda: self._del(i))
-        x.setEnabled(len(self.layouts) > 1)
+        x.setEnabled(len(self.layouts)>1 and self._tour is None)
         m.exec(gpos)
 
     def _rename(self, i):
+        if self._tour is not None:
+            return
         n, ok = QInputDialog.getText(self, "Панель", "Короткое имя (1–2 символа):", text=self.layouts[i]["name"])
         if ok and n.strip():
             self.layouts[i]["name"] = n.strip()[:2]
             self.update()
 
-    def _dup(self, i):
-        self.layouts[self.cur]["items"] = self.body.items()
-        self.layouts.insert(i + 1, copy.deepcopy(self.layouts[i]))
-        self.layouts[i + 1]["name"] = str(len(self.layouts))
-        self.switch(i + 1)
-
-    def _del(self, i):
-        self.layouts[self.cur]["items"] = self.body.items()
-        self.layouts.pop(i)
-        self.cur = min(self.cur, len(self.layouts) - 1)
+    def _reload_layout(self, index):
         self.body.hide()
         self.body.deleteLater()
         self.body = None
+        self.cur = index
         self.build_body()
+
+    def _dup(self, i):
+        if self._tour is not None or len(self.layouts)>=MAX_PANELS or not 0<=i<len(self.layouts):
+            return
+        self.layouts[self.cur]["items"] = self.body.items()
+        clone = copy.deepcopy(self.layouts[i])
+        clone["name"] = next_name(self.layouts)
+        self.layouts.insert(i+1, clone)
+        self.cfg["profiles"] = remap_profiles(self.cfg.get("profiles", {}), i+1, insert=True)
+        self._reload_layout(i+1)
+
+    def _del(self, i):
+        if self._tour is not None or len(self.layouts)<=1 or not 0<=i<len(self.layouts):
+            return
+        self.layouts[self.cur]["items"] = self.body.items()
+        self.layouts.pop(i)
+        self.cfg["profiles"] = remap_profiles(self.cfg.get("profiles", {}), i, insert=False)
+        index = self.cur-1 if i<self.cur else min(self.cur,len(self.layouts)-1)
+        self._reload_layout(index)
 
     # ---------------- menu / dialogs
     def _menu(self):
         m = QMenu(self)
         m.addAction("Настроить панель…", self.open_editor)
+        panels = m.addMenu("Панели")
+        for i, layout in enumerate(self.layouts):
+            action = panels.addAction(f"{i+1}. {layout['name']}")
+            action.setCheckable(True)
+            action.setChecked(i == self.cur)
+            action.triggered.connect(lambda _=False, idx=i: self.switch(idx))
+        panels.addSeparator()
+        action = panels.addAction("Добавить панель", self.add_layout)
+        action.setEnabled(len(self.layouts)<MAX_PANELS and self._tour is None)
         m.addSeparator()
         rb = m.addMenu("Референс-доска")
         rb.addAction("Показать / скрыть", self.toggle_refboard)
@@ -1908,7 +1965,9 @@ class FloatingPanel(QWidget):
         elif act == "prev_panel":
             self.next_panel(-1)
         elif act.startswith("panel_"):
-            self.switch(int(act[-1]) - 1)
+            number = act[6:]
+            if number.isdecimal():
+                self.switch(int(number)-1)
         elif act in ("adjust_up", "adjust_down"):
             self.hover_adjust(1 if act == "adjust_up" else -1)
         elif act in ("hue_up", "hue_down"):
@@ -2217,7 +2276,7 @@ class SettingsDialog(DarkDialog):
             "📌 на панели — временное закрепление: панель можно двигать, кнопка вызова всё равно приносит её "
             "к перу, после отпускания она возвращается. Сбрасывается при перезапуске.\n"
             "Pinned: кнопка вызова показывает / скрывает панель.\n"
-            "Кнопка вызова, когда курсор над панелью, листает панели 1–4."))
+            "Кнопка вызова, когда курсор над панелью, листает панели по кругу."))
         v.addWidget(self._head("С какой стороны от курсора появляться"))
         self.side = self._combo([("right", "Справа"), ("left", "Слева"), ("above", "Сверху"),
                                  ("below", "Снизу"), ("center", "По центру курсора")], self.cfg.get("side", "right"))
@@ -2328,7 +2387,7 @@ class SettingsDialog(DarkDialog):
         v.setContentsMargins(0, 0, 0, 0)
         v.addWidget(self._head("Профили программ — какую панель открывать"))
         prof = dict(self.cfg.get("profiles", {}))
-        panels = [(None, "Не переключать")] + [(i, f"Панель {i + 1}") for i in range(MAX_PANELS)]
+        panels = [(None, "Не переключать")] + [(i, f"Панель {i+1} ({layout['name']})") for i, layout in enumerate(self.panel.layouts)]
         self.prof_rows = []
         known = [("clipstudiopaint.exe", "Clip Studio Paint"), ("photoshop.exe", "Photoshop")]
         custom = [k for k in prof if k not in dict(known)]

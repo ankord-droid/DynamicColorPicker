@@ -56,7 +56,7 @@ if ($Publish) {
 $sourceFiles = @(Get-ChildItem -File '*.py' | ForEach-Object { $_.FullName })
 Invoke-Checked $py (@('-m','py_compile') + $sourceFiles + @('tests/test_palettes.py'))
 Invoke-Checked $py @('-X','faulthandler','-m','unittest','discover','-s','tests','-v','-k','MathTests')
-foreach ($case in @('test_focus_mask_uses_straight_alpha','test_luma_projection_marker_lock_and_full','test_orb_presets_and_persistence','test_preview_keeps_options')) {
+foreach ($case in @('test_focus_mask_uses_straight_alpha','test_luma_projection_marker_lock_and_full','test_orb_presets_and_persistence','test_preview_keeps_options','test_many_tabs')) {
     Invoke-Checked $py @('-X','faulthandler','-m','unittest','-v',"test_palettes.WidgetTests.$case")
 }
 Invoke-Checked $py @('-X','faulthandler','-m','unittest','discover','-s','tests','-v','-k','SyncTests')

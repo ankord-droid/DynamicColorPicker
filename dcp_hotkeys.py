@@ -11,12 +11,14 @@ import threading
 
 from PySide6.QtCore import QObject, Signal
 
+MAX_PANELS = 24
+
 ACTIONS = [
     ("call", "Вызов панели (у пера; удержание — Follow)"),
     ("toggle", "Показать / скрыть панель"),
     ("next_panel", "Следующая панель"),
     ("prev_panel", "Предыдущая панель"),
-    ("panel_1", "Панель 1"), ("panel_2", "Панель 2"), ("panel_3", "Панель 3"), ("panel_4", "Панель 4"),
+ ] + [(f"panel_{i}", f"Панель {i}") for i in range(1, MAX_PANELS+1)] + [
     ("adjust_up", "HoverAdjust + (элемент под курсором)"),
     ("adjust_down", "HoverAdjust − (элемент под курсором)"),
     ("hue_up", "Оттенок +"), ("hue_down", "Оттенок −"),

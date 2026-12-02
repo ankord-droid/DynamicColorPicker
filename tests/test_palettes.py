@@ -24,6 +24,21 @@ APP = QApplication.instance() or QApplication([])
 
 
 class MathTests(unittest.TestCase):
+    def test_tab_window_and_profiles(self):
+        from dcp_tabs import tab_window, next_name, remap_profiles
+        for count in range(1,25):
+            for active in range(count):
+                for cap in (1,4,8):
+                    for offset in (0,10,24):
+                        lo,hi = tab_window(count,active,cap,offset)
+                        self.assertTrue(0<=lo<=active<hi<=count)
+                        self.assertLessEqual(hi-lo,cap)
+        self.assertEqual(next_name([{"name":"1"},{"name":"3"}]),"2")
+        self.assertEqual(remap_profiles({"a":0,"b":2},1,True),{"a":0,"b":3})
+        self.assertEqual(remap_profiles({"a":0,"b":1,"c":3},1,False),{"a":0,"c":2})
+        from dcp_hotkeys import ACTIONS
+        self.assertIn(("panel_24","Панель 24"),ACTIONS)
+
     def test_rec601_fixed_luma(self):
         rng = np.random.default_rng(42)
         L = rng.uniform(0, 100, 10000)
@@ -189,6 +204,30 @@ class WidgetTests(unittest.TestCase):
         clone = LightingOrbComp(self.panel,json.loads(json.dumps(w.opts)))
         self.assertEqual(clone.opts,w.opts)
         np.testing.assert_allclose(clone._sample(.2,.1),w._sample(.2,.1))
+
+    def test_many_tabs(self):
+        from PySide6.QtWidgets import QWidget
+        from dcp_tabs import tab_window
+        class Panel(ui.FloatingPanel):
+            def __init__(self):
+                QWidget.__init__(self)
+                self.layouts = [{"name":str(i+1),"items":[]} for i in range(24)]
+                self.cur = 23
+                self._tab_capacity = 8
+                self._tab_offset = 0
+                self.resize(360,500)
+        w = Panel()
+        entries = w._tab_entries()
+        self.assertIn(23,[i for i,r in entries])
+        self.assertNotIn("add",[i for i,r in entries])
+        self.assertTrue(all(r.bottom()<=w.height() for i,r in entries))
+        w.cur = 0
+        w.layouts.pop()
+        entries = w._tab_entries()
+        self.assertIn(0,[i for i,r in entries])
+        self.assertIn("add",[i for i,r in entries])
+        self.assertTrue(all(r.bottom()<=w.height() for i,r in entries))
+        self._render(w)
 
     def test_preview_keeps_options(self):
         preview = ui.Preview(self.panel,[{"key":"luma"},{"key":"lighting_orb"}])
