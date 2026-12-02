@@ -2309,7 +2309,7 @@ class SettingsDialog(DarkDialog):
         self.theme = self._combo([("dark", "Тёмная"), ("light", "Светлая")], self.cfg.get("theme", "dark"))
         v.addWidget(self.theme)
         v.addWidget(self._head("Светлота для Luma-палитры, Тона и Контраста"))
-        self.metric = self._combo([("rec601", "Luma Rec.601 — как серый режим CSP / Photoshop"),
+        self.metric = self._combo([("rec601", "Luma Rec.601 — взвешенный RGB"),
                                    ("cielab", "CIE L* — по восприятию глаза")], self.cfg.get("luma_metric", "rec601"))
         v.addWidget(self.metric)
         v.addWidget(self._head("Ширина панели"))
