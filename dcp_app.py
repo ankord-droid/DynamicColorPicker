@@ -610,20 +610,20 @@ class LumaComp(Comp):
 
     @property
     def AB(self):
-        return 118 if self.metric == "cielab" else 100
+        return 118 if self.luma_metric == "cielab" else 100
 
     def __init__(self, app, opts=None):
         super().__init__(app, opts)
         from dcp_palette_math import chroma_limit
-        self.metric = LUMA_METRIC["value"]
+        self.luma_metric = LUMA_METRIC["value"]
         self.view = self.opts.get("view", "focused")
         if self.view not in ("focused", "full"):
             self.view = "focused"
         self.locked = bool(self.opts.get("locked", False))
         self.L, self.C, self.H = self._lch()
-        if self.locked and self.opts.get("metric") == self.metric:
+        if self.locked and self.opts.get("metric") == self.luma_metric:
             self.L = float(np.clip(self.opts.get("locked_L", self.L), 0, 100))
-        limit = float(chroma_limit(self.L, self.H, self.metric))
+        limit = float(chroma_limit(self.L, self.H, self.luma_metric))
         self.fraction = min(1., self.C/limit) if limit > 1e-8 else 0.
         self._img = self._img_key = None
         self._drag = None
@@ -654,10 +654,10 @@ class LumaComp(Comp):
         self.lock_btn.setChecked(self.locked)
         self.lock_btn.setText("Тон: фикс." if self.locked else "Тон: своб.")
         self.lock_btn.setToolTip("Фиксация светлоты: выбор оттенка без изменения тона")
-        self.opts.update(view=self.view, locked=self.locked, locked_L=self.L, metric=self.metric)
+        self.opts.update(view=self.view, locked=self.locked, locked_L=self.L, metric=self.luma_metric)
 
     def _lch(self):
-        L, a, b = luma_lab(np.array(self.state.color()), self.metric)
+        L, a, b = luma_lab(np.array(self.state.color()), self.luma_metric)
         return float(np.clip(L, 0, 100)), float(math.hypot(a, b)), float(math.degrees(math.atan2(b, a)) % 360)
 
     def _toggle(self):
@@ -684,7 +684,7 @@ class LumaComp(Comp):
         if not self.locked:
             self.L = L
         self.C, self.H = C, H
-        limit = float(chroma_limit(L, H, self.metric))
+        limit = float(chroma_limit(L, H, self.luma_metric))
         if limit > 1e-8:
             self.fraction = min(1., C/limit)
         self.update()
@@ -703,18 +703,18 @@ class LumaComp(Comp):
         from dcp_palette_math import luma_color
         n = 181
         if self.view == "full":
-            key = ("full", self.fraction, self.metric)
+            key = ("full", self.fraction, self.luma_metric)
             if key != self._img_key:
                 H, L = np.meshgrid(np.linspace(0, 360, n), np.linspace(100, 0, n))
-                rgb, _ = luma_color(L, self.fraction, H, self.metric, relative=True)
+                rgb, _ = luma_color(L, self.fraction, H, self.luma_metric, relative=True)
                 self._img = np_to_qimage(rgb)
                 self._img_key = key
         else:
-            key = ("focused", self.L, self.metric)
+            key = ("focused", self.L, self.luma_metric)
             if key != self._img_key:
                 ab = np.linspace(-self.AB, self.AB, n)
                 A, B = np.meshgrid(ab, ab[::-1])
-                rgb = luma_lab2rgb(np.stack([np.full_like(A, self.L), A, B], -1), self.metric)
+                rgb = luma_lab2rgb(np.stack([np.full_like(A, self.L), A, B], -1), self.luma_metric)
                 valid = np.all((rgb >= -1e-7) & (rgb <= 1+1e-7), -1)
                 # Format_RGBA8888 uses straight alpha, not premultiplied RGB.
                 self._img = np_to_qimage(np.concatenate([np.clip(rgb, 0, 1), valid[..., None]], -1))
@@ -764,19 +764,19 @@ class LumaComp(Comp):
             p.drawEllipse(m, 6, 6)
         sr = self._slider_rect()
         p.setPen(DIM)
-        metric = "L*" if self.metric == "cielab" else "Y′"
+        metric = "L*" if self.luma_metric == "cielab" else "Y′"
         p.drawText(QRectF(8, sr.top()-20, self.width()-16, 17), Qt.AlignLeft | Qt.AlignVCenter,
                    f"{metric} {self.L:.1f}" + ("  ·  фикс." if self.locked else ""))
         relative = self.view == "full"
         colors, _ = luma_color(np.linspace(0, 100, 17), self.fraction if relative else self.C,
-                               self.H, self.metric, relative)
+                               self.H, self.luma_metric, relative)
         draw_bar(p, sr, [to_qcolor(c) for c in colors], self.L/100, knob="rect")
         if relative:
             cr = self._chroma_rect()
             p.setPen(DIM)
             p.drawText(QRectF(8, cr.top()-17, self.width()-16, 16), Qt.AlignLeft | Qt.AlignVCenter,
                        f"Хрома {self.fraction*100:.0f}%")
-            colors, _ = luma_color(self.L, np.linspace(0, 1, 13), self.H, self.metric, True)
+            colors, _ = luma_color(self.L, np.linspace(0, 1, 13), self.H, self.luma_metric, True)
             draw_bar(p, cr, [to_qcolor(c) for c in colors], self.fraction)
         elif m is None:
             p.setPen(DIM)
@@ -788,9 +788,9 @@ class LumaComp(Comp):
 
     def _select(self, L, C, H, relative=False, commit=True):
         from dcp_palette_math import luma_color, chroma_limit
-        rgb, actual = luma_color(L, C, H, self.metric, relative)
+        rgb, actual = luma_color(L, C, H, self.luma_metric, relative)
         self.L, self.C, self.H = float(L), float(actual), float(H) % 360
-        limit = float(chroma_limit(L, H, self.metric))
+        limit = float(chroma_limit(L, H, self.luma_metric))
         if relative:
             self.fraction = float(np.clip(C, 0, 1))
         elif limit > 1e-8:

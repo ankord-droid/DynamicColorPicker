@@ -37,6 +37,7 @@ jobs:
         run: |
           $v = (python -c "import dcp_core; print(dcp_core.APP_VERSION)").Trim()
           if (-not $v) { exit 1 }
+          if ("${{ github.ref_type }}" -eq "tag" -and "${{ github.ref_name }}" -ne "v$v") { throw "Tag and APP_VERSION mismatch" }
           "version=$v" >> $env:GITHUB_OUTPUT
 
       - name: Build exe
@@ -50,6 +51,8 @@ jobs:
             --hidden-import dcp_tour `
             --hidden-import dcp_brush `
             --hidden-import dcp_control `
+            --hidden-import dcp_lighting `
+            --hidden-import dcp_palette_math `
             --hidden-import dcp_extras `
             --hidden-import dcp_extras2 `
             --hidden-import dcp_refboard `

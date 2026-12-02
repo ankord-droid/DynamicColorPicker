@@ -56,7 +56,9 @@ pip install PySide6 numpy opencv-python pynput pywin32
 python dynamic_color_picker.py
 ```
 
-Локальная сборка exe: `build.bat`.
+Локальная сборка установщика и портативного EXE: `build.bat` или `powershell -NoProfile -ExecutionPolicy Bypass -File .\release.ps1`. Требуются Python 3.12, Git и Inno Setup 6.
+
+Выпуск без Actions: `powershell -NoProfile -ExecutionPolicy Bypass -File .\release.ps1 -Publish` из актуальной ветки `feature/luma-lighting-orb`. Требуется GitHub CLI (`gh auth login`). Скрипт проверяет тесты, собирает оба EXE, вычисляет SHA256, загружает файлы в черновик и публикует только после проверки наличия всех файлов.
 
 ## Примечание
 
